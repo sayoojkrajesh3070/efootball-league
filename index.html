@@ -798,6 +798,20 @@ table.st tr.pl-up { --pl:34,197,94; } table.st tr.pl-down { --pl:239,68,68; }
 .rbh { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
 .rbh h2 { margin:0; }
 .rulebox { margin-top:16px; }
+/* ---------- screenshot proof ---------- */
+.pgrid { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0; }
+.pitem { position:relative; width:96px; height:96px; border-radius:10px; overflow:hidden; border:1px solid var(--line); background:var(--soft); display:block; }
+.pitem a { display:block; width:100%; height:100%; }
+.pitem img { width:100%; height:100%; object-fit:cover; display:block; }
+.pitem.broken img { display:none; }
+.pitem.broken::after { content:"Open ↗"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; color:var(--gold); pointer-events:none; }
+.pitem .pdel { position:absolute; top:3px; right:3px; width:22px; height:22px; border-radius:50%; border:0; background:rgba(0,0,0,.7); color:#fff; font-size:11px; cursor:pointer; }
+.pfadd { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+.pfadd input[type=url], .pfadd input[type=file] { flex:1 1 180px; min-width:0; }
+.info.pf { font-size:13px; } .info.pf.warn { filter:saturate(1.4); }
+.pfv { position:fixed; inset:0; z-index:700; background:rgba(0,0,0,.93); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:16px; cursor:zoom-out; }
+.pfv img { max-width:100%; max-height:78vh; border-radius:8px; object-fit:contain; }
+.pfv .ovx { position:absolute; top:calc(14px + env(safe-area-inset-top,0px)); right:14px; }
 /* ---------- season wrapped ---------- */
 .wr { position:fixed; inset:0; z-index:400; display:flex; flex-direction:column; font-family:var(--font-body); user-select:none; -webkit-user-select:none; animation:fadeIn .25s ease both; }
 .wr .wbars { display:flex; gap:4px; padding:calc(14px + env(safe-area-inset-top,0px)) 14px 0; }
@@ -1433,46 +1447,18 @@ table.st td { position:relative; }
   }
 
   // =============== LOAD FROM DATABASE ===============
-  let loadingNow = false, retryTimer = null, retryCount = 0;
-
-  // gives up on a request that never answers, so the page can retry instead of loading forever
-  function withTimeout(promise, ms) {
-    return new Promise(function (resolve, reject) {
-      const t = setTimeout(function () { reject(new Error("timeout")); }, ms);
-      Promise.resolve(promise).then(
-        function (v) { clearTimeout(t); resolve(v); },
-        function (e) { clearTimeout(t); reject(e); }
-      );
-    });
-  }
-
-  // first load failed: show a message and try again (3s, 6s, 9s ... up to 15s between tries)
-  function loadFailed() {
-    if (loaded) { return; }   // data is already on screen; the 30 second refresh tries again quietly
-    retryCount++;
-    setStatus(retryCount < 3 ? "Could not load, retrying…" : "Still can't reach the database. Retrying… check your internet.");
-    clearTimeout(retryTimer);
-    retryTimer = setTimeout(loadData, Math.min(3000 * retryCount, 15000));
-  }
-
   async function loadData() {
-    if (loadingNow) { return; }
-    loadingNow = true;
-    let q = null;
-    try {
-      q = await withTimeout(Promise.all([
-        sb.from("results").select("*"), sb.from("playoffs").select("*"), sb.from("squads").select("*"), sb.from("goals").select("*"),
-        sb.from("transfers").select("*").order("id", { ascending: false }), sb.from("gk_stats").select("*"), sb.from("potm_votes").select("*")
-      ]), 12000);
-    } catch (e) { q = null; }
-    loadingNow = false;
-    if (!q || q[0].error || q[1].error || q[2].error) { loadFailed(); return; }
-    const r = q[0], p = q[1], s = q[2], g = q[3], tr = q[4], gk = q[5], vt = q[6];
-    retryCount = 0; clearTimeout(retryTimer);
+    const q = await Promise.all([
+      sb.from("results").select("*"), sb.from("playoffs").select("*"), sb.from("squads").select("*"), sb.from("goals").select("*"),
+      sb.from("transfers").select("*").order("id", { ascending: false }), sb.from("gk_stats").select("*"), sb.from("potm_votes").select("*"), sb.from("match_proofs").select("*").order("id", { ascending: true })
+    ]);
+    const r = q[0], p = q[1], s = q[2], g = q[3], tr = q[4], gk = q[5], vt = q[6], pf = q[7];
+    if (r.error || p.error || s.error) { loaded = true; setStatus("Could not load data. Check your internet and refresh."); render(); return; }
     setStatus("");
     allResults = r.data; allPlayoffs = p.data; allSquads = s.data; allGoals = g.error ? [] : g.data;
     allTransfers = tr.error ? [] : tr.data;
     allGk = gk.error ? [] : gk.data; allVotes = vt.error ? [] : vt.data;
+    allProofs = pf.error ? [] : pf.data;
     loaded = true;
     filterSeasonData();
     render();
@@ -1879,6 +1865,7 @@ table.st td { position:relative; }
     html += derbyCardHtml();
     html += "<div class='card'><h3>Round " + (currentRound + 1) + " <span style='color:var(--muted);font-size:13px;font-weight:400'>" +
             (SEASONS[currentSeason].single ? "" : (currentRound < SCHEDULE.length / 2 ? "First leg" : "Second leg")) + "</span></h3>";
+    if (isAdmin && proofMissingCount(currentRound)) { html += "<p class='legend'>⚠️ " + proofMissingCount(currentRound) + " played match" + (proofMissingCount(currentRound) === 1 ? "" : "es") + " in this round without a screenshot. Tap ⚠️ to add one.</p>"; }
     rounds[currentRound].forEach(function (m) {
       const r = results[m.id] || { h: "", a: "" };
       const h = (r.h === null) ? "" : r.h, a = (r.a === null) ? "" : r.a;
@@ -1889,7 +1876,7 @@ table.st td { position:relative; }
       } else {
         middle = "<span class='score'>" + ((h !== "" && a !== "") ? h + " : " + a : "vs") + "</span>";
       }
-      html += "<div class='match'><span class='h'>" + teams[m.home] + "</span><span>" + middle + "</span><span class='a'>" + teams[m.away] + " <button class='info' title='Match details' onclick=\"openMatch('" + m.id + "')\">ⓘ</button></span></div>";
+      html += "<div class='match'><span class='h'>" + teams[m.home] + "</span><span>" + middle + "</span><span class='a'>" + teams[m.away] + " <button class='info' title='Match details' onclick=\"openMatch('" + m.id + "')\">ⓘ</button>" + proofBadge(m.id, isPlayed(r)) + "</span></div>";
     });
     return html + "</div>" + roundHighlights(currentRound) + potwCard(currentRound) + summaryButtons();
   }
@@ -2705,7 +2692,7 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
     } else {
       html += "<span class='legend'>No scorers logged for this round.</span>";
     }
-    html += "</div><div class='msec'>" +
+    html += "</div>" + proofSectionHtml(id, done) + "<div class='msec'>" +
       "<button class='btn out' onclick=\"closeOverlay();openTeam('" + found.home + "')\">" + esc(teams[found.home]) + " profile</button> " +
       "<button class='btn out' onclick=\"closeOverlay();openTeam('" + found.away + "')\">" + esc(teams[found.away]) + " profile</button></div>" +
       "<div class='msec'><button class='btn' onclick=\"closeOverlay(true);openPoster('" + id + "')\">🎟️ " + (done ? "Result poster" : "Match poster") + "</button></div>";
@@ -2906,6 +2893,7 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
       "<li><b>Player cards:</b> Only base cards may be used, no other cards. Using any card other than a base card will result in the match being abandoned.</li>" +
       (SEASONS[currentSeason].transfers ? "<li><b>Transfers:</b> Deals between clubs are recorded on the Transfers tab, and both squads are updated.</li>" : "") +
       "<li><b>Golden Glove:</b> The admin records the goalkeeper and saves for each match. Goals conceded and clean sheets come from the score.</li>" +
+      "<li><b>Most Saves:</b> Awarded to the goalkeeper with the most saves in the season. If tied, the keeper with fewer matches wins.</li>" +
       "<li><b>Hat-trick:</b> 3 or more goals by one player in one match.</li>" +
       "<li><b>Player of the Week:</b> Picked automatically each round from goals, goalkeeper stats and the team result.</li>" +
       "<li><b>Player of the Season:</b> After the league stage the top 5 performers are suggested automatically. Each team votes once and cannot vote for its own player.</li>" +
@@ -3779,6 +3767,9 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
         get(sum.shield.name).tr.push({ icon: "🛡️", title: "League Shield", season: sum.name, rank: 3 });
         sum.boot.forEach(function (b) { get(b.team).tr.push({ icon: "👟", title: "Golden Boot", season: sum.name, rank: 2 }); });
         if (sum.pots) { sum.pots.players.forEach(function (pw) { get(pw.team).tr.push({ icon: "🌟", title: "Player of the Season", season: sum.name + " · " + pw.player, rank: 4 }); }); }
+        const kw = gkWinners(no);
+        if (kw.glove) { get(kw.glove.team).tr.push({ icon: "🧤", title: "Golden Glove", season: sum.name + " · " + kw.glove.player, rank: 2 }); }
+        if (kw.saves) { get(kw.saves.team).tr.push({ icon: "🙌", title: "Most Saves", season: sum.name + " · " + kw.saves.player, rank: 2 }); }
       }
       allGoals.forEach(function (g) {
         if ((g.season || 1) !== no) { return; }
@@ -3879,11 +3870,21 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     }).join("");
   }
 
+  // keeper award winners for one season: Golden Glove (clean sheets) and Most Saves
+  function gkWinners(no) {
+    const gk = gkAgg([no]);
+    const bySaves = gk.filter(function (g) { return g.saves > 0; }).sort(function (a, b) { return b.saves - a.saves || a.m - b.m || a.player.localeCompare(b.player); });
+    return { all: gk, glove: gk.length && gk[0].cs > 0 ? gk[0] : null, saves: bySaves[0] || null, bySaves: bySaves };
+  }
+
   function halfRow(sum) {
-    const sh = sum.shield, b = sum.boot[0];
+    const sh = sum.shield, b = sum.boot[0], gw = gkWinners(currentSeason);
     function half(label, title, sub, ini) { return "<section class='feat half'><div class='feat-txt'><small>" + label + "</small><h2>" + esc(title) + "</h2><p class='legend'>" + sub + "</p></div><div class='feat-side'><div class='feat-logo'><span class='badge big'>" + esc(ini) + "</span></div></div></section>"; }
     return "<div class='halfrow'>" + half("League shield winner", sh.name, sh.pts + " points · " + sh.p + " played", initials(sh.name)) +
-      half("Golden ball winner", b ? sum.boot.map(function (x) { return x.player; }).join(", ") : "No scorer", b ? sum.bootGoals + " goals · " + esc(b.team) : "No goals logged", b ? initials(b.team) : "-") + "</div>";
+      half("Golden ball winner", b ? sum.boot.map(function (x) { return x.player; }).join(", ") : "No scorer", b ? sum.bootGoals + " goals · " + esc(b.team) : "No goals logged", b ? initials(b.team) : "-") + "</div>" +
+      ((gw.glove || gw.saves) ? "<div class='halfrow'>" +
+        (gw.glove ? half("Golden glove winner", gw.glove.player, gw.glove.cs + " clean sheets · " + esc(gw.glove.team), initials(gw.glove.team)) : "") +
+        (gw.saves ? half("Most saves winner", gw.saves.player, gw.saves.saves + " saves · " + esc(gw.saves.team), initials(gw.saves.team)) : "") + "</div>" : "");
   }
 
   function recapHtml(sum) {
@@ -3918,6 +3919,15 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
       const l = bootTotals(); if (!l.length) { return; }
       lead = { badge: initials(teams[l[0].team]), title: l[0].player, sub: "Golden Boot leader · " + teams[l[0].team], stats: [["GOALS", l[0].goals]] };
       rest = l.slice(1, 9).map(function (x) { return { badge: initials(teams[x.team]), title: x.player, sub: teams[x.team], right: x.goals + " goals" }; });
+    } else if (tab === "Golden Glove") {
+      const g = gkAgg([currentSeason]); if (!g.length) { return; }
+      lead = { badge: initials(g[0].team), title: g[0].player, sub: "Golden Glove leader · " + g[0].team, stats: [["CS", g[0].cs], ["SAVES", g[0].saves], ["GA", g[0].ga], ["M", g[0].m]] };
+      rest = g.slice(1, 9).map(function (x) { return { badge: initials(x.team), title: x.player, sub: x.team, right: x.cs + " CS" }; });
+    } else if (tab === "Most Saves") {
+      const w = gkWinners(currentSeason); if (!w.saves) { return; }
+      const t = w.bySaves[0];
+      lead = { badge: initials(t.team), title: t.player, sub: "Most saves leader · " + t.team, stats: [["SAVES", t.saves], ["M", t.m], ["PER MATCH", t.m ? (t.saves / t.m).toFixed(1) : "-"]] };
+      rest = w.bySaves.slice(1, 9).map(function (x) { return { badge: initials(x.team), title: x.player, sub: x.team, right: x.saves + " saves" }; });
     } else if (tab === "Playoffs") {
       const s = seasonSummary(currentSeason); if (!(s.complete && s.champion)) { return; }
       lead = { badge: "🏆", title: s.champion, sub: "Champions · " + s.name, stats: [["RUNNERS-UP", s.runnerUp || "-"]] }; party = true;
@@ -3930,7 +3940,10 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
       lead.stats.map(function (s) { return "<div><b>" + esc(String(s[1])) + "</b><i>" + s[0] + "</i></div>"; }).join("") + "</div></div>" +
       "<div class='irest'>" + rest.map(function (x, i) { return "<div class='irow' style='animation-delay:" + (i * 0.1).toFixed(1) + "s'><span>" + esc(x.badge) + "</span><b>" + esc(x.title) + "</b><small>" + esc(x.sub) + "</small><em>" + esc(x.right) + "</em></div>"; }).join("") + "</div>" + cf + "<div class='iskip'>Tap to skip</div>";
     let closed = false;
-    function close() { if (closed) { return; } closed = true; el.classList.add("out"); setTimeout(function () { el.remove(); }, 350); }
+    function close() {
+      if (closed) { return; } closed = true; el.classList.add("out"); setTimeout(function () { el.remove(); }, 350);
+      if (tab === "Golden Glove" && currentTab === "Golden Glove") { setTimeout(function () { if (currentTab === "Golden Glove" && !document.querySelector(".intro")) { introFor("Most Saves"); } }, 450); }
+    }
     el.onclick = close; document.body.appendChild(el); applyLogos(el);
     if (rest.length) { setTimeout(function () { el.classList.add("p2"); }, 1700); setTimeout(close, 1700 + rest.length * 100 + 1500); }
     else { setTimeout(close, 3800); }
@@ -4609,6 +4622,8 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     if (boot.length) { add("👟", "Golden Boot", boot[0].team, boot[0].player, boot[0].goals + " goals · " + teams[boot[0].team]); }
     const gk = gkAgg([currentSeason]);
     if (gk.length) { add("🧤", "Golden Glove", codeByName(gk[0].team), gk[0].player, gk[0].cs + " clean sheets · " + gk[0].saves + " saves · " + gk[0].team); }
+    const ms = gkWinners(currentSeason).saves;
+    if (ms) { add("🙌", "Most Saves", codeByName(ms.team), ms.player, ms.saves + " saves · " + ms.m + " match" + (ms.m === 1 ? "" : "es") + " · " + ms.team); }
     const pw = potsWinner(currentSeason);
     if (pw && done) { add("🌟", "Player of the Season", pw.players[0].code, pw.players.map(function (p) { return p.player; }).join(", "), pw.votes + " vote" + (pw.votes === 1 ? "" : "s")); }
     const club = hatClub(hatTrickList([currentSeason]));
@@ -5030,8 +5045,8 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     if (cfg.playoff === "six") { el = ok("el1", ok("ko1", top[2], top[5]), ok("ko2", top[3], top[4])); } else { el = ok("el", top[2], top[3]); }
     const q2w = ok("q2", q1l, el), q2l = q2w ? (q2w === q1l ? el : q1l) : null;
     const champ = ok("f", q1w, q2w), runner = champ ? (q1w === champ ? q2w : q1w) : null;
-    const gk = gkAgg([currentSeason]).filter(function (g) { return g.cs > 0; })[0] || null;
-    return { sum: sum, preview: !champ, first: champ || top[0], second: runner || top[1], third: q2l || top[2], rows: rows, gk: gk };
+    const kw = gkWinners(currentSeason), gk = kw.glove;
+    return { sum: sum, preview: !champ, first: champ || top[0], second: runner || top[1], third: q2l || top[2], rows: rows, gk: gk, saves: kw.saves };
   }
   function ceremonyReady() { return loaded && !hallMode && !!seasonSummary(currentSeason).champion; }
   function ceremonyButton() {
@@ -5060,6 +5075,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     aw.push(["🛡️", "League Shield", D.rows[0].name, D.rows[0].points + " points from " + D.rows[0].played + " matches"]);
     if (sum.boot.length) { aw.push(["👟", "Golden Boot", sum.boot.map(function (b) { return b.player; }).join(", "), sum.bootGoals + " goals"]); }
     if (D.gk) { aw.push(["🧤", "Golden Glove", D.gk.player, D.gk.team + " · " + D.gk.cs + " clean sheets"]); }
+    if (D.saves) { aw.push(["🙌", "Most Saves", D.saves.player, D.saves.team + " · " + D.saves.saves + " saves"]); }
     if (sum.pots) { aw.push(["🌟", "Player of the Season", sum.pots.players.map(function (p) { return p.player; }).join(", "), sum.pots.votes + " vote" + (sum.pots.votes === 1 ? "" : "s")]); }
     scenes.push({ ms: 2000 + aw.length * 1700, html: "<div class='cer-k'>The awards</div><div class='cer-awards'>" + aw.map(function (a, i) {
       return "<div class='cer-aw " + (i % 2 ? "fromr" : "froml") + "' style='animation-delay:" + (0.3 + i * 1.5) + "s'><span class='ai'>" + a[0] + "</span><div><small>" + esc(a[1]) + "</small><b>" + esc(a[2]) + "</b><div class='legend'>" + esc(a[3]) + "</div></div></div>";
@@ -5387,6 +5403,106 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
       "<span class='dbt'><span class='badge big'>" + esc(initials(info.aName)) + "</span><b>" + esc(info.aName) + "</b><small>#" + info.aPos + " · " + info.aPts + " pts</small></span></div>" +
       "<p class='legend'>" + esc(info.tagline) + "</p>" +
       "<p><button class='btn' onclick=\"openPoster('" + nx.id + "')\">🎟️ Make the match poster</button> <button class='btn out' onclick=\"openMatch('" + nx.id + "')\">Match details</button></p></div>";
+  }
+
+  // =====================================================================
+  //  SCREENSHOT PROOF FOR RESULTS
+  // =====================================================================
+  var allProofs = [];
+  function proofsFor(id) { return allProofs.filter(function (p) { return (p.season || 1) === currentSeason && p.match_id === id; }); }
+  function proofBadge(id, done) {
+    const n = proofsFor(id).length;
+    if (n) { return " <button class='info pf' title='Screenshot proof' onclick=\"openMatch('" + id + "')\">📸" + (n > 1 ? n : "") + "</button>"; }
+    if (isAdmin && done) { return " <button class='info pf warn' title='No screenshot attached yet' onclick=\"openMatch('" + id + "')\">⚠️</button>"; }
+    return "";
+  }
+  function proofMissingCount(ri) {
+    return buildFixtures()[ri].filter(function (m) { return isPlayed(results[m.id]) && !proofsFor(m.id).length; }).length;
+  }
+  function proofSectionHtml(id, done) {
+    const list = proofsFor(id);
+    if (!done && !list.length) { return ""; }
+    let html = "<div class='msec'><h4>📸 Screenshot proof</h4>";
+    if (list.length) {
+      html += "<div class='pgrid'>" + list.map(function (p) {
+        return "<span class='pitem'><a href='" + esc(p.url) + "' target='_blank' rel='noopener' onclick=\"return openProofImg(" + p.id + ")\"><img src='" + esc(p.url) + "' alt='Match proof' loading='lazy' onerror=\"this.parentNode.parentNode.classList.add('broken')\"></a>" +
+          (isAdmin ? "<button class='pdel' title='Remove' onclick=\"deleteProof(" + p.id + ")\">✕</button>" : "") + "</span>";
+      }).join("") + "</div>";
+    } else { html += "<p class='legend'>No screenshot attached yet.</p>"; }
+    if (isAdmin && done) {
+      html += "<div class='pfadd'><input type='file' id='pfFile' accept='image/*'><button class='btn' onclick=\"uploadProof('" + id + "')\">⬆️ Upload screenshot</button></div>" +
+        "<div class='pfadd'><input type='url' id='pfUrl' placeholder='or paste an image link'><button class='btn out' onclick=\"addProofLink('" + id + "')\">Add link</button></div>";
+    }
+    return html + "</div>";
+  }
+
+  function openProofImg(pid) {
+    const p = allProofs.find(function (x) { return x.id === pid; });
+    if (!p) { return true; }
+    const v = document.createElement("div");
+    v.className = "pfv"; v.id = "pfv";
+    v.innerHTML = "<button class='ovx' onclick='event.stopPropagation();closeProofImg()'>✕</button><img src='" + esc(p.url) + "' alt='Match proof'><a class='btn out' href='" + esc(p.url) + "' target='_blank' rel='noopener' onclick='event.stopPropagation()'>Open original ↗</a>";
+    v.addEventListener("click", closeProofImg);
+    document.body.appendChild(v);
+    return false;
+  }
+  function closeProofImg() { const v = document.getElementById("pfv"); if (v) { v.remove(); } }
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeProofImg(); } });
+
+  function proofResize(file) {
+    return new Promise(function (res, rej) {
+      const img = new Image(), u = URL.createObjectURL(file);
+      img.onload = function () {
+        const max = 1400, sc = Math.min(1, max / Math.max(img.width, img.height)), w = Math.round(img.width * sc), h = Math.round(img.height * sc);
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+        cv.getContext("2d").drawImage(img, 0, 0, w, h);
+        cv.toBlob(function (b) { URL.revokeObjectURL(u); if (b) { res(b); } else { rej(new Error("Could not read the image.")); } }, "image/jpeg", 0.82);
+      };
+      img.onerror = function () { URL.revokeObjectURL(u); rej(new Error("That file is not a valid image.")); };
+      img.src = u;
+    });
+  }
+  function proofError(e) {
+    const m = String((e && e.message) || e || "");
+    if (/bucket/i.test(m) && /not found/i.test(m)) { return "Storage bucket 'proofs' is missing. Run the proof setup SQL in Supabase first."; }
+    if (/match_proofs/i.test(m) || /schema cache/i.test(m)) { return "The match_proofs table is missing. Run the proof setup SQL in Supabase first."; }
+    return m || "Unknown error";
+  }
+  async function saveProofRow(id, url, path) {
+    const res = await sb.from("match_proofs").insert({ season: currentSeason, match_id: id, url: url, path: path || null }).select();
+    if (res.error) { throw res.error; }
+    allProofs = allProofs.concat(res.data);
+  }
+  async function uploadProof(id) {
+    if (!isAdmin) { return; }
+    const input = document.getElementById("pfFile"), file = input && input.files && input.files[0];
+    if (!file) { setStatus("Choose a screenshot first."); return; }
+    toast("Uploading…");
+    try {
+      const blob = await proofResize(file), path = "s" + currentSeason + "/" + id + "-" + Date.now() + ".jpg";
+      const up = await sb.storage.from("proofs").upload(path, blob, { contentType: "image/jpeg", upsert: false });
+      if (up.error) { throw up.error; }
+      const url = sb.storage.from("proofs").getPublicUrl(path).data.publicUrl;
+      await saveProofRow(id, url, path);
+      setStatus(""); toast("Screenshot added ✓"); openMatch(id); render();
+    } catch (e) { setStatus("Could not upload: " + proofError(e)); toast("Upload failed", "err"); }
+  }
+  async function addProofLink(id) {
+    if (!isAdmin) { return; }
+    const url = (document.getElementById("pfUrl").value || "").trim();
+    if (!/^https?:\/\//i.test(url)) { setStatus("Paste a full link starting with http or https."); return; }
+    try { await saveProofRow(id, url, null); setStatus(""); toast("Link added ✓"); openMatch(id); render(); }
+    catch (e) { setStatus("Could not save: " + proofError(e)); }
+  }
+  async function deleteProof(pid) {
+    if (!isAdmin || !confirm("Remove this screenshot?")) { return; }
+    const p = allProofs.find(function (x) { return x.id === pid; });
+    if (!p) { return; }
+    const res = await sb.from("match_proofs").delete().eq("id", pid);
+    if (res.error) { setStatus("Could not remove: " + proofError(res.error)); return; }
+    if (p.path) { try { await sb.storage.from("proofs").remove([p.path]); } catch (e) { /* the row is already gone */ } }
+    allProofs = allProofs.filter(function (x) { return x.id !== pid; });
+    toast("Removed"); openMatch(p.match_id); render();
   }
 
   // =====================================================================
