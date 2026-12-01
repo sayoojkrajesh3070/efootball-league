@@ -808,7 +808,7 @@ table.st tr.pl-up { --pl:34,197,94; } table.st tr.pl-down { --pl:239,68,68; }
 .pitem .pdel { position:absolute; top:3px; right:3px; width:22px; height:22px; border-radius:50%; border:0; background:rgba(0,0,0,.7); color:#fff; font-size:11px; cursor:pointer; }
 .pfadd { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
 .pfadd input[type=url], .pfadd input[type=file] { flex:1 1 180px; min-width:0; }
-.info.pf { font-size:13px; } .info.pf.warn { filter:saturate(1.4); }
+.info.pf { font-size:13px; }
 .pfv { position:fixed; inset:0; z-index:700; background:rgba(0,0,0,.93); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:16px; cursor:zoom-out; }
 .pfv img { max-width:100%; max-height:78vh; border-radius:8px; object-fit:contain; }
 .pfv .ovx { position:absolute; top:calc(14px + env(safe-area-inset-top,0px)); right:14px; }
@@ -1486,7 +1486,7 @@ table.st td { position:relative; }
     }
   }
 
-  function qualifiers() { return SEASONS[currentSeason].playoff === "four" ? 4 : 6; }
+  function qualifiers() { const p = SEASONS[currentSeason].playoff; return p === "four" || p === "semis" ? 4 : 6; }
 
   function filterSeasonData() {
     results = {};
@@ -1606,13 +1606,77 @@ table.st td { position:relative; }
     ["T2-T4", "T1-T6", "T7-T5", "T9-T3", "T8-T10"]   // Round 9
   ];
 
+  // ---- Mini League Season II: two groups of 5, then semi-finals and a final ----
+  const TEAMS_S4 = Object.assign({}, TEAMS_S3);   // same 10 teams. Change here if the Mini League teams change
+  // EDIT THESE TWO LISTS AFTER THE DRAW (5 team codes in each group). The fixtures below are built from them.
+  const GROUPS_S4 = { A: ["T1", "T4", "T5", "T8", "T9"], B: ["T2", "T3", "T6", "T7", "T10"] };
+
+  // every group plays a single round robin (circle method). 5 teams = 5 rounds and one team rests each round
+  function groupSchedule(groups) {
+    const names = Object.keys(groups), per = {};
+    let nRounds = 0;
+    names.forEach(function (g) {
+      const list = groups[g].slice();
+      if (list.length % 2) { list.push(null); }
+      const m = list.length, rounds = [];
+      for (let r = 0; r < m - 1; r++) {
+        const pairs = [];
+        for (let i = 0; i < m / 2; i++) {
+          const a = list[i], b = list[m - 1 - i];
+          if (a && b) { pairs.push((r + i) % 2 === 0 ? a + "-" + b : b + "-" + a); }
+        }
+        rounds.push(pairs);
+        list.splice(1, 0, list.pop());
+      }
+      per[g] = rounds; nRounds = Math.max(nRounds, rounds.length);
+    });
+    const out = [];
+    for (let r = 0; r < nRounds; r++) { out.push([].concat.apply([], names.map(function (g) { return per[g][r] || []; }))); }
+    return out;
+  }
+  const SCHEDULE_S4 = groupSchedule(GROUPS_S4);
+
   const SEASONS = {
     1: { name: "Season 1", teams: teams, schedule: SCHEDULE, playoff: "six", league: "main", playoffScores: true },
     2: { name: "Season 2", teams: TEAMS_S2, schedule: SCHEDULE_S2, playoff: "six", league: "main", playoffScores: true, transfers: true },
     3: { name: "Season I", teams: TEAMS_S3, schedule: SCHEDULE_S3, playoff: "six", single: true, league: "mini", playoffScores: true, transfers: true,
-         sub: "10 teams · one match each · 9 rounds · top 6 to the playoffs" }
+         sub: "10 teams · one match each · 9 rounds · top 6 to the playoffs" },
+    4: { name: "Season II", teams: TEAMS_S4, schedule: SCHEDULE_S4, playoff: "semis", groups: GROUPS_S4, single: true, league: "mini", playoffScores: true, transfers: true,
+         sub: "10 teams · 2 groups of 5 · top 2 reach the semi-finals" }
   };
   let currentSeason = 2;   // the season shown when the site opens
+
+  // ---------- group format helpers ----------
+  function isGroups() { return !!SEASONS[currentSeason].groups; }
+  function groupNames() { return Object.keys(SEASONS[currentSeason].groups || {}); }
+  function groupOf(code) {
+    const g = SEASONS[currentSeason].groups;
+    return g ? (Object.keys(g).find(function (k) { return g[k].indexOf(code) !== -1; }) || null) : null;
+  }
+  function qualPerTable() { return isGroups() ? 2 : qualifiers(); }      // teams that qualify from one table
+  function leagueDone() { return buildFixtures().flat().every(function (m) { return isPlayed(results[m.id]); }); }
+  function groupTables(rows) {
+    const out = {};
+    groupNames().forEach(function (g) { out[g] = rows.filter(function (r) { return r.group === g; }); });
+    return out;
+  }
+  function semiTeams(rows) {
+    const gt = groupTables(rows || buildStandings()), gn = groupNames(), A = gt[gn[0]] || [], B = gt[gn[1]] || [];
+    function c(list, i) { return list[i] ? list[i].code : null; }
+    return { a1: c(A, 0), a2: c(A, 1), b1: c(B, 0), b2: c(B, 1) };
+  }
+  function qualifiedCodes(rows) {
+    rows = rows || buildStandings();
+    if (!isGroups()) { return rows.slice(0, qualifiers()).map(function (r) { return r.code; }); }
+    const gt = groupTables(rows); let out = [];
+    groupNames().forEach(function (g) { out = out.concat(gt[g].slice(0, 2).map(function (r) { return r.code; })); });
+    return out;
+  }
+  function restingTeams(ri) {
+    const used = {}; (SCHEDULE[ri] || []).forEach(function (c) { const t = c.split("-"); used[t[0]] = 1; used[t[1]] = 1; });
+    return Object.keys(teams).filter(function (c) { return !used[c]; });
+  }
+
 
   // each entry is "HOME-AWAY", for example "T10-T7" means T10 is at home against T7
 
@@ -1639,7 +1703,7 @@ table.st td { position:relative; }
 
   function buildStandings() {
     const table = Object.keys(teams).map(function (code) {
-      return { code: code, name: teams[code], played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0, points: 0, form: [] };
+      return { code: code, name: teams[code], group: groupOf(code), played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0, points: 0, form: [] };
     });
     function find(code) { return table.find(function (row) { return row.code === code; }); }
 
@@ -1777,10 +1841,94 @@ table.st td { position:relative; }
     return html + "</div></div>";
   }
 
-    function pageStandings() {
+  // ---------- group stage standings page ----------
+  function pageStandings() { return isGroups() ? pageStandingsGroups() : pageStandingsLeague(); }
+
+  function pageStandingsGroups() {
+    const rows = buildStandings(), badges = computeBadges(rows), done = leagueDone(), gt = groupTables(rows);
+    let html = "";
+    if (done) { html += "<div class='shield'>✅ Group stage complete. The semi-finals are set.</div>"; }
+    html += overviewStrip();
+    html += "<p style='display:flex;flex-wrap:wrap;gap:8px'>" + (lastPlayedRound() >= 2 ? "<button class='btn out' onclick='pulseTable()'>▶ Replay the last round's moves</button>" : "") + ceremonyButton() + "</p>";
+    html += "<button class='btn out mfull' onclick='toggleFull(this)'>⇄ Full stats</button>";
+    groupNames().forEach(function (g) {
+      html += "<div class='card scroll'><h3>Group " + g + " <span class='legend'>top 2 reach the semi-finals</span></h3><table class='st'><tr><th>#</th><th class='left'>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th><th>Form</th></tr>";
+      gt[g].forEach(function (r, i) {
+        const gd = r.gf - r.ga, form = r.form.slice(-5).map(function (f) { return "<span class='" + f + "'>" + f + "</span>"; }).join("");
+        html += "<tr class='" + (i < 2 ? "top4" : "") + "' data-code='" + r.code + "'><td>" + (i + 1) + moveTag(r.code, i) + "</td>" +
+          "<td class='left'><span class='badge'>" + initials(r.name) + "</span><a class='tl' onclick=\"openTeam('" + r.code + "')\">" + r.name + "</a>" + badgeIcons(badges[r.code]) + "</td>" +
+          "<td>" + r.played + "</td><td>" + r.won + "</td><td>" + r.drawn + "</td><td>" + r.lost + "</td><td>" + r.gf + "</td><td>" + r.ga + "</td><td>" + (gd > 0 ? "+" + gd : gd) + "</td>" +
+          "<td class='pts'>" + r.points + "</td><td class='form'>" + form + "</td></tr>";
+      });
+      html += "</table></div>";
+    });
+    html += "<p class='legend'>Green bar = the top 2 in each group reach the semi-finals (winner of one group plays the runner-up of the other). Ties are split by goal difference, then goals scored. Each team plays the other 4 teams in its group once and rests one round.</p><p>" + shareBtn("table") + "</p>";
+    return html;
+  }
+
+  function pagePlayoffsSemis() {
+    const rows = buildStandings(), done = leagueDone(), s = semiTeams(rows), gn = groupNames();
+    const s1 = validWinner("sf1", s.a1, s.b2), s2 = validWinner("sf2", s.b1, s.a2), champion = validWinner("f", s1, s2);
+    let html = "<p class='legend'>" + (done ? "Group stage complete. The semi-finals are set." : "Provisional: based on the current top 2 of each group. Final after all " + SCHEDULE.length + " group rounds.") + "</p><div class='po'>";
+    html += matchCard("sf1", "Semi-final 1", "Winner of Group " + gn[0] + " vs runner-up of Group " + gn[1], s.a1, s.b2, "#3b82f6");
+    html += matchCard("sf2", "Semi-final 2", "Winner of Group " + gn[1] + " vs runner-up of Group " + gn[0], s.b1, s.a2, "#a855f7");
+    html += matchCard("f", "Final", "Winner of Semi-final 1 vs winner of Semi-final 2", s1, s2, "#f5b301");
+    html += "</div>";
+    return (champion ? "<div class='champ'>🏆 Champions: " + esc(teams[champion]) + "</div>" : "") + html;
+  }
+
+  // ---------- qualification tracker for groups ----------
+  function qualStatusGroups() {
+    const rows = buildStandings(), gt = groupTables(rows), out = [];
+    groupNames().forEach(function (g) {
+      const list = gt[g], total = list.length - 1, q = 2;
+      const calc = list.map(function (r) { return { r: r, left: total - r.played, max: r.points + 3 * (total - r.played) }; });
+      calc.forEach(function (x, i) {
+        const others = calc.filter(function (y) { return y.r.code !== x.r.code; });
+        const canCatch = others.filter(function (y) { return y.max >= x.r.points; }).length, ahead = others.filter(function (y) { return y.r.points > x.max; }).length;
+        let st = "hunt", label = "In the hunt";
+        if (x.left === 0 && i < q) { st = "in"; label = "Qualified"; } else if (canCatch < q) { st = "in"; label = "Qualified"; } else if (ahead >= q) { st = "out"; label = "Eliminated"; }
+        out.push({ group: g, code: x.r.code, pos: i + 1, pts: x.r.points, left: x.left, max: x.max, st: st, label: label });
+      });
+    });
+    return out;
+  }
+
+  function groupLeadersText() {
+    const gt = groupTables(buildStandings());
+    return groupNames().map(function (g) { return gt[g][0] ? "Group " + g + ": " + esc(gt[g][0].name) : ""; }).filter(Boolean).join(" · ");
+  }
+  function groupsFormatText(cfg) {
+    return "Two groups (" + Object.keys(cfg.groups).map(function (g) { return "Group " + g + ": " + cfg.groups[g].length + " teams"; }).join(", ") + "). Each team plays the other teams in its group once, so " + (cfg.groups[Object.keys(cfg.groups)[0]].length - 1) + " matches each, and rests one round.";
+  }
+  function groupHalfRows(sum, half) {
+    const b = sum.boot[0], gw = gkWinners(currentSeason), items = [];
+    sum.groupWinners.forEach(function (g) { items.push(half("Group " + g.group + " winner", g.name, g.pts + " points · " + g.p + " played", initials(g.name))); });
+    items.push(half("Golden ball winner", b ? sum.boot.map(function (x) { return x.player; }).join(", ") : "No scorer", b ? sum.bootGoals + " goals · " + esc(b.team) : "No goals logged", b ? initials(b.team) : "-"));
+    if (gw.glove) { items.push(half("Golden glove winner", gw.glove.player, gw.glove.cs + " clean sheets · " + esc(gw.glove.team), initials(gw.glove.team))); }
+    if (gw.saves) { items.push(half("Most saves winner", gw.saves.player, gw.saves.saves + " saves · " + esc(gw.saves.team), initials(gw.saves.team))); }
+    let out = "";
+    for (let i = 0; i < items.length; i += 2) { out += "<div class='halfrow'>" + items.slice(i, i + 2).join("") + "</div>"; }
+    return out;
+  }
+  function pageRaceGroups() {
+    let html = "<div class='card'><h3>Points race <span class='legend'>points after each round</span></h3>" + raceChart() + "</div>";
+    const st = qualStatusGroups();
+    groupNames().forEach(function (g) {
+      html += "<div class='card'><h3>Group " + g + " qualification <span class='legend'>top 2 reach the semi-finals</span></h3><div class='scroll'><table><tr><th>#</th><th class='left'>Team</th><th>Pts</th><th>Left</th><th>Max pts</th><th class='left'>Status</th></tr>";
+      html += st.filter(function (x) { return x.group === g; }).map(function (x) {
+        const col = x.st === "in" ? "var(--accent)" : x.st === "out" ? "var(--red)" : "var(--gold)";
+        return "<tr><td>" + x.pos + "</td><td class='left'>" + esc(teams[x.code]) + "</td><td class='pts'>" + x.pts + "</td><td>" + x.left + "</td><td>" + x.max + "</td><td style='color:" + col + ";font-weight:700'>" + x.label + "</td></tr>";
+      }).join("");
+      html += "</table></div></div>";
+    });
+    return html + "<p class='legend'>Status counts points only. Teams level on points are split by goal difference, so a team marked Qualified or Eliminated is mathematically certain.</p>";
+  }
+
+    function pageStandingsLeague() {
     const rows = buildStandings();
     const badges = computeBadges(rows);
-    const done = rows.every(function (r) { return r.played === SCHEDULE.length; });
+    const done = leagueDone();
     let html = "";
     if (done) { html += "<div class='shield'>🛡️ League Shield winners: " + rows[0].name + "</div>"; }
     html += (typeof fxPodium === "function" ? fxPodium(rows) : "");
@@ -1865,8 +2013,10 @@ table.st td { position:relative; }
     html += derbyCardHtml();
     html += "<div class='card'><h3>Round " + (currentRound + 1) + " <span style='color:var(--muted);font-size:13px;font-weight:400'>" +
             (SEASONS[currentSeason].single ? "" : (currentRound < SCHEDULE.length / 2 ? "First leg" : "Second leg")) + "</span></h3>";
-    if (isAdmin && proofMissingCount(currentRound)) { html += "<p class='legend'>⚠️ " + proofMissingCount(currentRound) + " played match" + (proofMissingCount(currentRound) === 1 ? "" : "es") + " in this round without a screenshot. Tap ⚠️ to add one.</p>"; }
+    if (isGroups()) { const rest = restingTeams(currentRound); if (rest.length) { html += "<p class='legend'>Resting this round: " + rest.map(function (c) { return esc(teams[c]) + " (Group " + groupOf(c) + ")"; }).join(", ") + "</p>"; } }
+    let lastGroup = null;
     rounds[currentRound].forEach(function (m) {
+      if (isGroups() && groupOf(m.home) !== lastGroup) { lastGroup = groupOf(m.home); html += "<div class='legend' style='margin:10px 0 4px'><b>Group " + lastGroup + "</b></div>"; }
       const r = results[m.id] || { h: "", a: "" };
       const h = (r.h === null) ? "" : r.h, a = (r.a === null) ? "" : r.a;
       let middle;
@@ -1967,7 +2117,7 @@ table.st td { position:relative; }
 
     function pagePlayoffsFour() {
     const table = buildStandings();
-    const done = table.every(function (r) { return r.played === SCHEDULE.length; });
+    const done = leagueDone();
     const top = table.slice(0, 4).map(function (r) { return r.code; });
     const t1 = top[0], t2 = top[1], t3 = top[2], t4 = top[3];
     const q1Winner = validWinner("q1", t1, t2);
@@ -1986,9 +2136,10 @@ table.st td { position:relative; }
   }
   
     function pagePlayoffs() {
+    if (isGroups()) { return pagePlayoffsSemis(); }
     if (SEASONS[currentSeason].playoff === "four") { return pagePlayoffsFour(); }  
     const table = buildStandings();
-    const done = table.every(function (r) { return r.played === SCHEDULE.length; });
+    const done = leagueDone();
     const top = table.slice(0, 6).map(function (r) { return r.code; });
     const t1 = top[0], t2 = top[1], t3 = top[2], t4 = top[3], t5 = top[4], t6 = top[5];
 
@@ -2216,7 +2367,7 @@ table.st td { position:relative; }
     return svg + "</svg><p class='legend'>Points after each match. Green = win, grey = draw, red = loss. Now: " + pts[pts.length - 1] + " pts.</p>";
   }
 
-const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", el: "Eliminator", el1: "Eliminator 1", q2: "Qualifier 2", f: "Final" };
+const STAGE_NAMES = { sf1: "Semi-final 1", sf2: "Semi-final 2", q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", el: "Eliminator", el1: "Eliminator 1", q2: "Qualifier 2", f: "Final" };
 
   function teamPlayoffGames(code) {
     return Object.keys(playoffScores).filter(function (st) { return playoffScores[st].home === code || playoffScores[st].away === code; }).map(function (st) {
@@ -2472,17 +2623,29 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
     const pw = {};
     allPlayoffs.forEach(function (p) { if ((p.season || 1) === no) { pw[p.stage] = p.winner; } });
     function ok(stage, a, b) { const w = pw[stage]; return (a && b && (w === a || w === b)) ? w : null; }
-    const q1w = ok("q1", top[0], top[1]);
-    const q1l = q1w ? (q1w === top[0] ? top[1] : top[0]) : null;
-    let q2w;
-    if (cfg.playoff === "six") {
-      const k1 = ok("ko1", top[2], top[5]), k2 = ok("ko2", top[3], top[4]);
-      q2w = ok("q2", q1l, ok("el1", k1, k2));
+    let champion, runnerUp, groupWinners = [], shieldRow = table[0];
+    if (cfg.groups) {
+      const gnames = Object.keys(cfg.groups), gt = {};
+      gnames.forEach(function (g) { gt[g] = table.filter(function (r) { return cfg.groups[g].indexOf(r.code) !== -1; }); });
+      const A = gt[gnames[0]] || [], B = gt[gnames[1]] || [];
+      const cd = function (l, i) { return l[i] ? l[i].code : null; };
+      const s1 = ok("sf1", cd(A, 0), cd(B, 1)), s2 = ok("sf2", cd(B, 0), cd(A, 1));
+      champion = ok("f", s1, s2); runnerUp = champion ? (s1 === champion ? s2 : s1) : null;
+      groupWinners = gnames.map(function (g) { return gt[g][0] ? { group: g, name: gt[g][0].name, pts: gt[g][0].pts, p: gt[g][0].p } : null; }).filter(Boolean);
+      shieldRow = null;
     } else {
-      q2w = ok("q2", q1l, ok("el", top[2], top[3]));
+      const q1w = ok("q1", top[0], top[1]);
+      const q1l = q1w ? (q1w === top[0] ? top[1] : top[0]) : null;
+      let q2w;
+      if (cfg.playoff === "six") {
+        const k1 = ok("ko1", top[2], top[5]), k2 = ok("ko2", top[3], top[4]);
+        q2w = ok("q2", q1l, ok("el1", k1, k2));
+      } else {
+        q2w = ok("q2", q1l, ok("el", top[2], top[3]));
+      }
+      champion = ok("f", q1w, q2w);
+      runnerUp = champion ? (q1w === champion ? q2w : q1w) : null;
     }
-    const champion = ok("f", q1w, q2w);
-    const runnerUp = champion ? (q1w === champion ? q2w : q1w) : null;
 
     const sums = {};
     allGoals.forEach(function (g) {
@@ -2496,7 +2659,7 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
       const i = k.indexOf("|");
       return { team: cfg.teams[k.slice(0, i)] || k.slice(0, i), code: k.slice(0, i), player: k.slice(i + 1) };
     });
-    return { name: fullName(no), pots: potsWinner(no), played: played, total: total, complete: played === total, shield: table[0],
+    return { name: fullName(no), pots: potsWinner(no), played: played, total: total, complete: played === total, shield: shieldRow, groupWinners: groupWinners,
              champion: champion ? cfg.teams[champion] : null, runnerUp: runnerUp ? cfg.teams[runnerUp] : null,
              boot: boot, bootGoals: best };
   }
@@ -2514,8 +2677,12 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
       const done = s.complete && s.champion;
       const started = s.played > 0;
       html += "<div class='card hall'><h2>" + esc(s.name) + " <span class='tag " + (done ? "tdone" : "tlive") + "'>" + (done ? "Complete" : "In progress") + "</span></h2><div class='hgrid'>";
-      html += box("🛡️", "League Shield", s.complete ? "Winners" : "Current leaders",
-                  started ? esc(s.shield.name) : null, started ? s.shield.pts + " points from " + s.shield.p + " matches" : "");
+      if (s.groupWinners.length) {
+        html += box("🏅", "Group winners", s.complete ? "Winners" : "Current leaders", started ? s.groupWinners.map(function (g) { return "Group " + g.group + ": " + esc(g.name); }).join("<br>") : null, started ? "Top of each group" : "");
+      } else {
+        html += box("🛡️", "League Shield", s.complete ? "Winners" : "Current leaders",
+                    started ? esc(s.shield.name) : null, started ? s.shield.pts + " points from " + s.shield.p + " matches" : "");
+      }
       html += box("🏆", "Champions", "Playoff winners", s.champion ? esc(s.champion) : null, s.runnerUp ? "Runners-up: " + esc(s.runnerUp) : "");
       html += box("👟", "Golden Boot", s.complete ? "Top scorer" : "Current leader",
                   s.boot.length ? s.boot.map(function (b) { return esc(b.player) + " <span class='legend'>(" + esc(b.team) + ")</span>"; }).join("<br>") : null,
@@ -2578,7 +2745,7 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
   function moveTag(code, pos) {
     const last = lastPlayedRound();
     if (last < 2) { return ""; }
-    const d = tableUpTo(last - 1).indexOf(code) - pos;
+    const d = tableUpTo(last - 1).filter(function (c) { return !isGroups() || groupOf(c) === groupOf(code); }).indexOf(code) - pos;
     if (d > 0) { return "<span class='mv up' title='Up since the previous round'>▲" + d + "</span>"; }
     if (d < 0) { return "<span class='mv down' title='Down since the previous round'>▼" + (-d) + "</span>"; }
     return "<span class='mv same'>–</span>";
@@ -2607,7 +2774,8 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
            "<div class='pbar'><i style='width:" + pct + "%'></i></div>") +
       card("Goals scored", "<span data-count='" + goals + "'>" + goals + "</span>",
            played.length ? (goals / played.length).toFixed(1) + " per match" : "No matches yet") +
-      card("League leader", played.length ? esc(rows[0].name) : "TBD", played.length ? rows[0].points + " points" : "") +
+      (isGroups() ? card("Group leaders", played.length ? groupNames().map(function (g) { const r = groupTables(rows)[g][0]; return "Group " + g + ": " + esc(r.name); }).join("<br>") : "TBD", "")
+                  : card("League leader", played.length ? esc(rows[0].name) : "TBD", played.length ? rows[0].points + " points" : "")) +
       card("Top scorer", boot ? esc(boot.player) : "TBD", boot ? boot.goals + " goals · " + esc(teams[boot.team] || boot.team) : "") +
       card("Next up", next ? "Round " + next : "Season complete", next ? left + " match" + (left === 1 ? "" : "es") + " to play" : "") +
       "</div>";
@@ -2878,16 +3046,16 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
 
   function pageRules() {
     const cfg = SEASONS[currentSeason], n = Object.keys(teams).length, single = !!cfg.single, rounds = SCHEDULE.length, q = qualifiers();
-    const playoffs = cfg.playoff === "four"
+    const playoffs = cfg.groups ? "Top 2 in each group qualify. Semi-final 1: winner of Group A vs runner-up of Group B. Semi-final 2: winner of Group B vs runner-up of Group A. Final: winners of the two semi-finals." : cfg.playoff === "four"
       ? "Top 4 qualify. Qualifier 1: 1st vs 2nd (winner to the Final). Eliminator: 3rd vs 4th (loser out). Qualifier 2: loser of Qualifier 1 vs winner of the Eliminator. Final: winner of Qualifier 1 vs winner of Qualifier 2."
       : "Top 6 qualify. Qualifier 1: 1st vs 2nd (winner to the Final). Knockout stage: 3rd vs 6th and 4th vs 5th (winners to Eliminator 1). Eliminator 1: the two knockout winners (loser out). Qualifier 2: loser of Qualifier 1 vs winner of Eliminator 1. Final: winner of Qualifier 1 vs winner of Qualifier 2.";
     return "<div class='card'><h2>League rules <span class='legend'>" + esc(fullName(currentSeason)) + "</span></h2><ol>" +
-      "<li><b>Format:</b> " + n + " teams. " + (single ? "Each team plays every other team once, so " + rounds + " matches each." : "Home and away: each team plays every other team twice, so " + rounds + " matches each.") + "</li>" +
+      "<li><b>Format:</b> " + n + " teams. " + (cfg.groups ? groupsFormatText(cfg) : single ? "Each team plays every other team once, so " + rounds + " matches each." : "Home and away: each team plays every other team twice, so " + rounds + " matches each.") + "</li>" +
       "<li><b>Game:</b> Matches are played in the eFootball 2027 app (friend match). The home player creates the room.</li>" +
       "<li><b>Points:</b> Win 3, draw 1, loss 0.</li>" +
       "<li><b>Ranking:</b> Points, then goal difference, then goals scored.</li>" +
-      "<li><b>League Shield:</b> The team in 1st place after the league stage wins the shield.</li>" +
-      "<li><b>Playoffs (IPL format):</b> " + playoffs + " Playoff goals count for player stats and overall records but give no league points.</li>" +
+      (cfg.groups ? "<li><b>Group winners:</b> The team in 1st place in each group after the group stage is the group winner.</li>" : "<li><b>League Shield:</b> The team in 1st place after the league stage wins the shield.</li>") +
+      "<li><b>" + (cfg.groups ? "Knockouts" : "Playoffs (IPL format)") + ":</b> " + playoffs + " Playoff goals count for player stats and overall records but give no league points.</li>" +
       "<li><b>Results:</b> Both players confirm the score after full time and share a screenshot in the group chat. The admin enters the result on this site.</li>" +
       "<li><b>Deadline:</b> 2 days to play each match. A match that is not played by the deadline is recorded as a draw.</li>" +
       "<li><b>Player cards:</b> Only base cards may be used, no other cards. Using any card other than a base card will result in the match being abandoned.</li>" +
@@ -3054,6 +3222,7 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
   }
 
   function pageRace() {
+    if (isGroups()) { return pageRaceGroups(); }
     let html = "<div class='card'><h3>Title race <span class='legend'>points after each round</span></h3>" + raceChart() + "</div>";
     html += "<div class='card'><h3>Qualification tracker <span class='legend'>top " + qualifiers() + " reach the playoffs</span></h3><div class='scroll'><table><tr><th>#</th><th class='left'>Team</th><th>Pts</th><th>Left</th><th>Max pts</th><th>Status</th></tr>";
     html += qualStatus().map(function (x) {
@@ -3299,7 +3468,11 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
       return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf || teams[x.code].localeCompare(teams[y.code]);
     });
   }
-  function posMap(tbl) { const o = {}; tbl.forEach(function (r, i) { o[r.code] = i + 1; }); return o; }
+  function posMap(tbl) {
+    const o = {}, cnt = {};
+    tbl.forEach(function (r, i) { if (isGroups()) { const g = groupOf(r.code); cnt[g] = (cnt[g] || 0) + 1; o[r.code] = cnt[g]; } else { o[r.code] = i + 1; } });
+    return o;
+  }
 
   // =====================================================================
   //  1. PUNDIT COMMENTARY
@@ -3555,14 +3728,15 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
   const WR_BG = ["linear-gradient(160deg,#1b1464,#6a11cb)", "linear-gradient(160deg,#0f2027,#2c5364)", "linear-gradient(160deg,#42275a,#734b6d)", "linear-gradient(160deg,#134e5e,#71b280)", "linear-gradient(160deg,#42275a,#b24592)", "linear-gradient(160deg,#16222a,#3a6073)", "linear-gradient(160deg,#4b134f,#c94b4b)"];
 
   function teamWrappedSlides(code) {
-    const rows = buildStandings(), pos = rows.findIndex(function (r) { return r.code === code; }), r = rows[pos];
+    const rows = buildStandings(), ov = rows.findIndex(function (r) { return r.code === code; }), r = rows[ov];
+    const pos = isGroups() ? groupTables(rows)[groupOf(code)].findIndex(function (x) { return x.code === code; }) : ov;
     const tm = teamMatches(code).filter(function (x) { return x.played; });
     if (!tm.length) { return null; }
     const sum = seasonSummary(currentSeason), name = teams[code], sq = squads[code] || { owner: "" }, gd = r.gf - r.ga;
     const club = CLUBS[name], s = [];
     s.push({ bg: club ? club.bg : WR_BG[0], fg: club ? club.fg : "#fff", k: fullName(currentSeason) + " Wrapped", big: "<span class='badge big wlg'>" + esc(initials(name)) + "</span>", sub: "<b>" + esc(name) + "</b>" + (sq.owner ? "<br>Owner: " + esc(sq.owner) : "") + "<br><small>Tap to continue ›</small>" });
     const champ = sum.champion === name;
-    s.push({ k: sum.complete ? "You finished" : "You are currently", big: nth(pos + 1), sub: r.points + " points from " + r.played + " matches" + (champ ? "<br>🏆 <b>League champions!</b>" : pos === 0 ? "<br>🛡️ League Shield" : pos < qualifiers() ? "<br>In the playoff places" : "") });
+    s.push({ k: sum.complete ? "You finished" : "You are currently", big: nth(pos + 1), sub: r.points + " points from " + r.played + " matches" + (champ ? "<br>🏆 <b>League champions!</b>" : pos === 0 ? (isGroups() ? "<br>🏅 Group winners" : "<br>🛡️ League Shield") : pos < qualPerTable() ? "<br>In the playoff places" : "") });
     const wr = Math.round(r.won / r.played * 100);
     s.push({ k: "Your record", big: r.won + "-" + r.drawn + "-" + r.lost, sub: "Wins, draws, losses<br>You won <b>" + wr + "%</b> of your matches" });
     s.push({ k: "Goals", big: r.gf, sub: "scored · " + r.ga + " conceded<br>Goal difference <b>" + (gd > 0 ? "+" : "") + gd + "</b> · " + (r.gf / r.played).toFixed(1) + " per match" });
@@ -3588,7 +3762,7 @@ const STAGE_NAMES = { q1: "Qualifier 1", ko1: "Knockout 1", ko2: "Knockout 2", e
     if (po.length) {
       s.push({ k: "Playoff journey", big: champ ? "🏆" : "🎟️", sub: po.map(function (st) { const p = playoffScores[st], mine = p.home === code, gf = mine ? p.hg : p.ag, ga = mine ? p.ag : p.hg, opp2 = mine ? p.away : p.home;
         return esc(STAGE_NAMES[st]) + ": " + (playoffWinners[st] === code ? "won" : "lost") + " " + gf + "-" + ga + " vs " + esc(teams[opp2] || opp2); }).join("<br>") });
-    } else if (pos >= qualifiers() && sum.complete) { s.push({ k: "Playoffs", big: "—", sub: "Missed out this time. There is always next season." }); }
+    } else if (pos >= qualPerTable() && sum.complete) { s.push({ k: "Playoffs", big: "—", sub: "Missed out this time. There is always next season." }); }
     s.push({ bg: club ? club.bg : WR_BG[3], fg: club ? club.fg : "#fff", k: "That was your season", big: nth(pos + 1), sub: "<b>" + esc(name) + "</b><br>" + r.won + "W " + r.drawn + "D " + r.lost + "L · " + r.gf + ":" + r.ga + " · " + r.points + " pts" + (champ ? "<br>🏆 Champions" : "") + "<br><button class='wrbtn' onclick=\"event.stopPropagation();copyWrapped()\">📋 Copy summary</button>", copy: fullName(currentSeason) + " Wrapped · " + name + ": finished " + nth(pos + 1) + " with " + r.points + " pts (" + r.won + "W " + r.drawn + "D " + r.lost + "L, " + r.gf + ":" + r.ga + ")" + (champ ? " 🏆 Champions!" : "") });
     return s;
   }
@@ -3692,9 +3866,20 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     return "<section class='feat'><div class='feat-txt'><small>" + label + "</small><h2>" + esc(teams[code]) + "</h2>" + extra +
       "</div><div class='feat-side'><div class='feat-logo'><span class='badge big'>" + initials(teams[code]) + "</span></div><div class='feat-num'><b>" + num + "</b><small>" + unit + "</small></div></div></section>";
   }
+  function halfBlock(label, title, sub, ini) { return "<section class='feat half'><div class='feat-txt'><small>" + label + "</small><h2>" + esc(title) + "</h2><p class='legend'>" + sub + "</p></div><div class='feat-side'><div class='feat-logo'><span class='badge big'>" + esc(ini) + "</span></div></div></section>"; }
+
+  function groupHeroRow() {
+    const gt = groupTables(buildStandings());
+    return "<div class='halfrow'>" + groupNames().map(function (g) {
+      const r = gt[g][0];
+      return r ? halfBlock("Group " + g + " leaders", r.name, r.points + " points · " + r.played + " played · GD " + (r.gf - r.ga), initials(r.name)) : "";
+    }).join("") + "</div>";
+  }
+
   function heroLeader() {
     const table = buildStandings(), lead = table[0], played = getPlayedMatches();
     if (!played.length) { return ""; }
+    if (isGroups()) { return groupHeroRow(); }
     const goals = played.reduce(function (n, m) { return n + m.homeGoals + m.awayGoals; }, 0);
     function cell(v, l) { return "<div><b>" + v + "</b><small>" + l + "</small></div>"; }
     return heroBlock(lead.code, "League leaders", "<p class='legend'>" + lead.won + "W " + lead.drawn + "D " + lead.lost + "L · GD " + (lead.gf - lead.ga) + "</p>" +
@@ -3764,7 +3949,8 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
       });
       if (sum.complete) {
         if (sum.champion) { get(sum.champion).tr.push({ icon: "🏆", title: "League Champions", season: sum.name, rank: 5 }); }
-        get(sum.shield.name).tr.push({ icon: "🛡️", title: "League Shield", season: sum.name, rank: 3 });
+        if (sum.shield) { get(sum.shield.name).tr.push({ icon: "🛡️", title: "League Shield", season: sum.name, rank: 3 }); }
+        sum.groupWinners.forEach(function (g) { get(g.name).tr.push({ icon: "🏅", title: "Group Winners", season: sum.name + " · Group " + g.group, rank: 2 }); });
         sum.boot.forEach(function (b) { get(b.team).tr.push({ icon: "👟", title: "Golden Boot", season: sum.name, rank: 2 }); });
         if (sum.pots) { sum.pots.players.forEach(function (pw) { get(pw.team).tr.push({ icon: "🌟", title: "Player of the Season", season: sum.name + " · " + pw.player, rank: 4 }); }); }
         const kw = gkWinners(no);
@@ -3880,6 +4066,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
   function halfRow(sum) {
     const sh = sum.shield, b = sum.boot[0], gw = gkWinners(currentSeason);
     function half(label, title, sub, ini) { return "<section class='feat half'><div class='feat-txt'><small>" + label + "</small><h2>" + esc(title) + "</h2><p class='legend'>" + sub + "</p></div><div class='feat-side'><div class='feat-logo'><span class='badge big'>" + esc(ini) + "</span></div></div></section>"; }
+    if (!sh) { return groupHalfRows(sum, half); }
     return "<div class='halfrow'>" + half("League shield winner", sh.name, sh.pts + " points · " + sh.p + " played", initials(sh.name)) +
       half("Golden ball winner", b ? sum.boot.map(function (x) { return x.player; }).join(", ") : "No scorer", b ? sum.bootGoals + " goals · " + esc(b.team) : "No goals logged", b ? initials(b.team) : "-") + "</div>" +
       ((gw.glove || gw.saves) ? "<div class='halfrow'>" +
@@ -3899,7 +4086,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     function box(icon, t, main, sub) { return "<div class='hbox'><span class='ic'>" + icon + "</span><div class='ht'>" + t + "</div><div class='hm'>" + main + "</div><div class='legend'>" + sub + "</div></div>"; }
     return "<div class='card hall'><h2>Season recap <span class='tag tdone'>" + esc(sum.name) + "</span></h2><div class='hgrid'>" +
       box("🏆", "Champions", esc(sum.champion), "Runners-up: " + esc(sum.runnerUp || "-")) +
-      box("🛡️", "League Shield", esc(sum.shield.name), sum.shield.pts + " points from " + sum.shield.p + " matches") +
+      (sum.shield ? box("🛡️", "League Shield", esc(sum.shield.name), sum.shield.pts + " points from " + sum.shield.p + " matches") : box("🏅", "Group winners", sum.groupWinners.map(function (g) { return esc(g.name); }).join(", "), "Top of each group")) +
       box("👟", "Golden Boot", sum.boot.length ? sum.boot.map(function (b) { return esc(b.player); }).join(", ") : "-", sum.bootGoals + " goals") +
       (sum.pots ? box("🌟", "Player of the Season", sum.pots.players.map(function (p) { return esc(p.player); }).join(", "), sum.pots.votes + " vote" + (sum.pots.votes === 1 ? "" : "s")) : "") +
       box("⚽", "Goals", goals, n + " matches · " + (n ? (goals / n).toFixed(1) : 0) + " per match") +
@@ -3911,6 +4098,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
     let lead = null, rest = [], party = false;
     if (tab === "Standings") {
+      if (isGroups()) { return; }
       const t = buildStandings(); if (!t.some(function (r) { return r.played; })) { return; }
       const r = t[0];
       lead = { badge: initials(r.name), title: r.name, sub: "League leaders", stats: [["P", r.played], ["W", r.won], ["D", r.drawn], ["L", r.lost], ["GD", r.gf - r.ga], ["PTS", r.points]] };
@@ -3964,9 +4152,9 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     }); });
     last = last.slice(-5).reverse();
     const sum = seasonSummary(currentSeason), fin = !!(sum.complete && sum.champion);
-    const kick = played.length ? teams[lead.code] + " lead the league" : "Season " + currentSeason + " kicks off soon";
+    const kick = played.length ? (isGroups() ? "Group stage under way" : teams[lead.code] + " lead the league") : "Season " + currentSeason + " kicks off soon";
     let h = "<section class='feat homefeat'><div class='feat-txt'><small>" + (fin ? "Season champions" : played.length ? "League leaders" : "Welcome") + "</small><h2>" + esc(fin ? sum.champion : kick) + "</h2>" +
-      "<p class='legend'>" + (fin ? "League Shield: " + esc(sum.shield.name) + " · Runners-up: " + esc(sum.runnerUp || "-") : played.length ? lead.won + "W " + lead.drawn + "D " + lead.lost + "L · " + (lead.gf - lead.ga) + " goal difference" : codes.length + " teams · home & away") + "</p>" +
+      "<p class='legend'>" + (fin ? (sum.shield ? "League Shield: " + esc(sum.shield.name) + " · " : "") + "Runners-up: " + esc(sum.runnerUp || "-") : played.length ? (isGroups() ? groupLeadersText() : lead.won + "W " + lead.drawn + "D " + lead.lost + "L · " + (lead.gf - lead.ga) + " goal difference") : codes.length + " teams · home & away") + "</p>" +
       "<button class='btn' onclick=\"goTab('" + (fin ? "Playoffs" : "Standings") + "')\">" + (fin ? "Playoffs →" : "Full table →") + "</button></div>" +
       "<div class='feat-side'>" + (fin ? "<div class='feat-logo xl'><span class='badge big'>" + esc(initials(sum.champion)) + "</span></div>" : "<div class='feat-num'><b>" + (played.length ? lead.points : codes.length) + "</b><small>" + (played.length ? "POINTS" : "TEAMS") + "</small></div>") + "</div></section>";
     if (fin) { h += halfRow(sum); }
@@ -4019,18 +4207,29 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
   //  player of the week, player of the season vote, rivalries, comparison,
   //  team history and shareable image cards
   // =====================================================================
-  const PO_ORDER = ["q1", "ko1", "ko2", "el", "el1", "q2", "f"];
+  const PO_ORDER = ["q1", "ko1", "ko2", "el", "el1", "q2", "sf1", "sf2", "f"];
   let compSeason = 0, compTeam = "", gkSel = { ref: "", team: "" };
 
   function leagueLabel(no) { return SEASONS[no].league === "mini" ? "Mini League" : "Masters League"; }
   function fullName(no) { return leagueLabel(no) + " · " + SEASONS[no].name; }
   function codeByName(name) { return Object.keys(teams).find(function (c) { return teams[c] === name; }); }
-  function stageList() { return SEASONS[currentSeason].playoff === "four" ? ["q1", "el", "q2", "f"] : ["q1", "ko1", "ko2", "el1", "q2", "f"]; }
+  function stageList() { if (isGroups()) { return ["sf1", "sf2", "f"]; } return SEASONS[currentSeason].playoff === "four" ? ["q1", "el", "q2", "f"] : ["q1", "ko1", "ko2", "el1", "q2", "f"]; }
   function siteUrl() { return location.href.split("#")[0].split("?")[0]; }
   function shareBtn(kind, label) { return "<button class='btn out' onclick=\"shareCard('" + kind + "')\">📸 " + (label || "Share as image") + "</button>"; }
 
   // ---------- playoff bracket as a list (used by Fixtures and share cards) ----------
   function bracketData() {
+    if (isGroups()) {
+      const s = semiTeams(), w1 = validWinner("sf1", s.a1, s.b2), w2 = validWinner("sf2", s.b1, s.a2);
+      const list = [{ stage: "sf1", a: s.a1, b: s.b2 }, { stage: "sf2", a: s.b1, b: s.a2 }, { stage: "f", a: w1, b: w2 }];
+      list.forEach(function (m) {
+        m.title = STAGE_NAMES[m.stage];
+        const sc = playoffScores[m.stage];
+        m.sc = (sc && m.a && m.b && sc.home === m.a && sc.away === m.b) ? sc : null;
+        m.w = validWinner(m.stage, m.a, m.b);
+      });
+      return { list: list, champion: validWinner("f", w1, w2) };
+    }
     const table = buildStandings(), six = SEASONS[currentSeason].playoff !== "four";
     const t = table.slice(0, six ? 6 : 4).map(function (r) { return r.code; });
     const list = [];
@@ -4060,7 +4259,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
 
   function playoffFixturesHtml() {
     const b = bracketData();
-    const done = buildStandings().every(function (r) { return r.played === SCHEDULE.length; });
+    const done = leagueDone();
     let html = "<div class='card'><h3>Playoffs <span style='color:var(--muted);font-size:13px;font-weight:400'>" + (done ? "Line-up set" : "Provisional line-up") + "</span></h3>";
     b.list.forEach(function (m) {
       const pens = m.sc && m.sc.hg === m.sc.ag && m.w ? " (on penalties)" : "";
@@ -4388,7 +4587,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
   }
 
   function pagePots() {
-    const rows = buildStandings(), done = rows.every(function (r) { return r.played === SCHEDULE.length; });
+    const rows = buildStandings(), done = leagueDone();
     const cands = seasonPlayers().slice(0, 5), tally = voteTally(voteLog, teams);
     const voted = {};
     voteLog.forEach(function (v) { voted[v.voter_team] = true; });
@@ -4582,10 +4781,10 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
       withSeason(no, function () {
         const rows = buildStandings(), i = rows.findIndex(function (r) { return r.name === name; });
         if (i < 0 || !rows[i].played) { return; }
-        const s = seasonSummary(no);
+        const s = seasonSummary(no), grp = isGroups(), gi = grp ? groupTables(rows)[rows[i].group].findIndex(function (r) { return r.name === name; }) : i;
         let res = "–";
-        if (s.champion === name) { res = "🏆 Champions"; } else if (s.runnerUp === name) { res = "🥈 Runners-up"; } else if (i < qualifiers()) { res = "Playoffs"; }
-        hist.push({ no: no, pos: i + 1, r: rows[i], res: res, live: !s.complete, shield: i === 0 && s.complete });
+        if (s.champion === name) { res = "🏆 Champions"; } else if (s.runnerUp === name) { res = "🥈 Runners-up"; } else if (gi < qualPerTable()) { res = grp ? "Semi-finals" : "Playoffs"; }
+        hist.push({ no: no, pos: gi + 1, r: rows[i], res: res, live: !s.complete, shield: !grp && i === 0 && s.complete });
       });
     });
     let html = "<div class='card scroll'><h3>Season history</h3>";
@@ -4613,7 +4812,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
   // ---------- awards (used by the Awards page and the share card) ----------
   function awardsList() {
     const table = buildStandings(), fx = buildFixtures().flat();
-    const done = table.every(function (r) { return r.played === SCHEDULE.length; });
+    const done = leagueDone();
     const boot = bootTotals(), out = [];
     function add(icon, title, code, main, detail) { out.push({ icon: icon, title: title, code: code, main: main, detail: detail }); }
     function best(key, dir) { return table.slice().sort(function (a, b) { return dir * (a[key] - b[key]); })[0]; }
@@ -4935,9 +5134,10 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     if (!rows.length) { return; }
     clearTimeout(pulseTimer);
     const h = rows[0].getBoundingClientRect().height, moved = [];
-    rows.forEach(function (tr, i) {
+    rows.forEach(function (tr) {
       tr.classList.remove("pl-up", "pl-down"); tr.style.transition = "none"; tr.style.transform = "";
-      const p = prev.indexOf(tr.getAttribute("data-code")), d = p - i;
+      const sib = Array.prototype.slice.call(tr.closest("table").querySelectorAll("tr[data-code]")), codes = sib.map(function (x) { return x.getAttribute("data-code"); }), i = sib.indexOf(tr);
+      const p = prev.filter(function (c) { return codes.indexOf(c) !== -1; }).indexOf(tr.getAttribute("data-code")), d = p - i;
       if (p < 0 || d === 0) { return; }
       tr.style.transform = "translateY(" + (d * h) + "px)";
       tr.classList.add(d > 0 ? "pl-up" : "pl-down");
@@ -5040,6 +5240,13 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     const sum = seasonSummary(currentSeason), rows = buildStandings(), cfg = SEASONS[currentSeason], top = rows.map(function (r) { return r.code; }), pw = {};
     allPlayoffs.forEach(function (p) { if ((p.season || 1) === currentSeason) { pw[p.stage] = p.winner; } });
     function ok(stage, a, b) { const w = pw[stage]; return (a && b && (w === a || w === b)) ? w : null; }
+    if (cfg.groups) {
+      const sm = semiTeams(rows), w1 = ok("sf1", sm.a1, sm.b2), w2 = ok("sf2", sm.b1, sm.a2), champ0 = ok("f", w1, w2), runner0 = champ0 ? (w1 === champ0 ? w2 : w1) : null;
+      const pt = function (c) { const r = rows.find(function (x) { return x.code === c; }); return r ? r.points * 1000 + (r.gf - r.ga) : -1; };
+      const lost = [w1 ? (w1 === sm.a1 ? sm.b2 : sm.a1) : null, w2 ? (w2 === sm.b1 ? sm.a2 : sm.b1) : null].filter(Boolean).sort(function (x, y) { return pt(y) - pt(x); });
+      const kw0 = gkWinners(currentSeason);
+      return { sum: sum, preview: !champ0, groups: true, first: champ0 || sm.a1 || top[0], second: runner0 || sm.b1 || top[1], third: lost[0] || sm.a2 || top[2], rows: rows, gk: kw0.glove, saves: kw0.saves };
+    }
     const q1w = ok("q1", top[0], top[1]), q1l = q1w ? (q1w === top[0] ? top[1] : top[0]) : null;
     let el;
     if (cfg.playoff === "six") { el = ok("el1", ok("ko1", top[2], top[5]), ok("ko2", top[3], top[4])); } else { el = ok("el", top[2], top[3]); }
@@ -5072,7 +5279,8 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     scenes.push({ ms: 8000, confetti: true, html: "<div class='cer-spot'></div><div class='cer-k'>" + (D.preview ? "League leaders" : "League champions") + "</div><div class='cer-cup'>🏆</div>" +
       "<div class='cer-crestwrap'>" + crest(D.first, true) + "</div><div class='cer-champ cer-in d3'>" + esc(name1) + "</div>" + (owner ? "<div class='cer-s cer-in d4'>Owner: <b>" + esc(owner) + "</b></div>" : "") });
     const aw = [];
-    aw.push(["🛡️", "League Shield", D.rows[0].name, D.rows[0].points + " points from " + D.rows[0].played + " matches"]);
+    if (D.groups) { sum.groupWinners.forEach(function (g) { aw.push(["🏅", "Group " + g.group + " winner", g.name, g.pts + " points from " + g.p + " matches"]); }); }
+    else { aw.push(["🛡️", "League Shield", D.rows[0].name, D.rows[0].points + " points from " + D.rows[0].played + " matches"]); }
     if (sum.boot.length) { aw.push(["👟", "Golden Boot", sum.boot.map(function (b) { return b.player; }).join(", "), sum.bootGoals + " goals"]); }
     if (D.gk) { aw.push(["🧤", "Golden Glove", D.gk.player, D.gk.team + " · " + D.gk.cs + " clean sheets"]); }
     if (D.saves) { aw.push(["🙌", "Most Saves", D.saves.player, D.saves.team + " · " + D.saves.saves + " saves"]); }
@@ -5192,21 +5400,22 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
   }
 
   function dpScore(f, rows) {
-    const N = rows.length, pos = {}, pts = {};
-    rows.forEach(function (r, i) { pos[r.code] = i + 1; pts[r.code] = r.points; });
+    const N = isGroups() ? rows.length / groupNames().length : rows.length, pos = posMap(rows), pts = {};
+    rows.forEach(function (r) { pts[r.code] = r.points; });
     let sc = (N - pos[f.home] + 1) + (N - pos[f.away] + 1);
     sc += Math.max(0, 6 - Math.abs(pts[f.home] - pts[f.away])) * 1.2;
     if (pos[f.home] <= 3 && pos[f.away] <= 3) { sc += 8; }
-    const q = qualifiers();
+    const q = qualPerTable();
     if (Math.abs(pos[f.home] - q) <= 1 && Math.abs(pos[f.away] - q) <= 1) { sc += 4; }
     [f.home, f.away].forEach(function (c) { const row = rows.find(function (r) { return r.code === c; }); sc += dpTrail(row.form, "W") * 0.8; });
     return sc;
   }
 
   function dpLabel(f, rows) {
-    const N = rows.length, pos = {}, pts = {}, q = qualifiers();
-    rows.forEach(function (r, i) { pos[r.code] = i + 1; pts[r.code] = r.points; });
+    const N = isGroups() ? rows.length / groupNames().length : rows.length, pos = posMap(rows), pts = {}, q = qualPerTable();
+    rows.forEach(function (r) { pts[r.code] = r.points; });
     const a = pos[f.home], b = pos[f.away], diff = Math.abs(pts[f.home] - pts[f.away]), played = lastPlayedRound();
+    if (isGroups()) { return a <= 2 && b <= 2 && played >= 2 ? "GROUP DECIDER" : "DERBY DAY"; }
     if (a <= 2 && b <= 2 && played >= 3 && diff <= 3) { return "TITLE CLASH"; }
     if (a <= 3 && b <= 3) { return "TOP OF THE TABLE"; }
     if (Math.abs(a - q) <= 1 && Math.abs(b - q) <= 1) { return "PLAYOFF SIX-POINTER"; }
@@ -5235,6 +5444,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     const hs = dpTrail(info.hForm, "W"), as = dpTrail(info.aForm, "W");
     if (info.done) { const p = punditReport(info.id); return p ? p.text : ""; }
     if (info.label === "TITLE CLASH") { out.push(A + " and " + B + " are separated by " + Math.abs(info.hPts - info.aPts) + " point" + (Math.abs(info.hPts - info.aPts) === 1 ? "" : "s") + " at the top. Win and the pressure shifts."); }
+    else if (info.label === "GROUP DECIDER") { out.push("Two group leaders collide. The winner is almost through to the semi-finals."); }
     else if (info.label === "TOP OF THE TABLE") { out.push("Two top-three sides collide. Somebody's perfect week ends here."); }
     else if (info.label === "PLAYOFF SIX-POINTER") { out.push("A playoff six-pointer. Lose this one and the season gets very tight."); }
     else if (info.label === "BOTTOM BATTLE") { out.push("Nowhere to hide at the bottom. Both sides need this one badly."); }
@@ -5413,22 +5623,18 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
   function proofBadge(id, done) {
     const n = proofsFor(id).length;
     if (n) { return " <button class='info pf' title='Screenshot proof' onclick=\"openMatch('" + id + "')\">📸" + (n > 1 ? n : "") + "</button>"; }
-    if (isAdmin && done) { return " <button class='info pf warn' title='No screenshot attached yet' onclick=\"openMatch('" + id + "')\">⚠️</button>"; }
     return "";
-  }
-  function proofMissingCount(ri) {
-    return buildFixtures()[ri].filter(function (m) { return isPlayed(results[m.id]) && !proofsFor(m.id).length; }).length;
   }
   function proofSectionHtml(id, done) {
     const list = proofsFor(id);
-    if (!done && !list.length) { return ""; }
+    if (!list.length && !(isAdmin && done)) { return ""; }
     let html = "<div class='msec'><h4>📸 Screenshot proof</h4>";
     if (list.length) {
       html += "<div class='pgrid'>" + list.map(function (p) {
         return "<span class='pitem'><a href='" + esc(p.url) + "' target='_blank' rel='noopener' onclick=\"return openProofImg(" + p.id + ")\"><img src='" + esc(p.url) + "' alt='Match proof' loading='lazy' onerror=\"this.parentNode.parentNode.classList.add('broken')\"></a>" +
           (isAdmin ? "<button class='pdel' title='Remove' onclick=\"deleteProof(" + p.id + ")\">✕</button>" : "") + "</span>";
       }).join("") + "</div>";
-    } else { html += "<p class='legend'>No screenshot attached yet.</p>"; }
+    }
     if (isAdmin && done) {
       html += "<div class='pfadd'><input type='file' id='pfFile' accept='image/*'><button class='btn' onclick=\"uploadProof('" + id + "')\">⬆️ Upload screenshot</button></div>" +
         "<div class='pfadd'><input type='url' id='pfUrl' placeholder='or paste an image link'><button class='btn out' onclick=\"addProofLink('" + id + "')\">Add link</button></div>";
@@ -5637,7 +5843,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     if (kind === "pots") {
       const c = seasonPlayers().slice(0, 5);
       if (!c.length) { return null; }
-      const done = buildStandings().every(function (r) { return r.played === SCHEDULE.length; });
+      const done = leagueDone();
       return { title: "PLAYER OF THE SEASON", sub: nm + (done ? " · Candidates" : " · Early favourites"), rows: c.map(function (x, i) { return cs_stat(i + 1, x.player, x.team, x.team + " · " + x.goals + " goals · " + x.hat + " hat-tricks · " + x.cs + " CS · " + x.potw + " POTW", Math.round(x.score)); }), file: "player-of-season.png", caption: "Player of the Season · " + nm };
     }
     if (kind === "rules_league" || kind === "rules_playoff" || kind === "rules_lag") {
@@ -5720,6 +5926,15 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
         file = "round-" + (currentRound + 1) + ".png";
       }
       return { title: title, sub: nm + (kicker || ""), rows: rows, file: file, caption: title + " · " + nm };
+    }
+    if (kind === "table" && isGroups()) {
+      const gt = groupTables(buildStandings()), last = lastPlayedRound(), rows = [];
+      groupNames().forEach(function (g) {
+        rows.push({ t: "head", text: "Group " + g }); rows.push({ t: "thead" });
+        gt[g].forEach(function (r, i) { const gd = r.gf - r.ga; rows.push({ t: "table", pos: i + 1, name: r.name, p: r.played, gd: gd > 0 ? "+" + gd : String(gd), pts: r.points, hl: i < 2 }); });
+      });
+      rows.push({ t: "line", text: "Red bar = top 2 reach the semi-finals" });
+      return { title: "GROUP TABLES", sub: nm + (last ? " · After round " + last : ""), rows: rows, file: "groups.png", caption: "Group tables · " + nm };
     }
     if (kind === "table") {
       const t = buildStandings(), last = lastPlayedRound();
