@@ -812,6 +812,7 @@ table.st tr.pl-up { --pl:34,197,94; } table.st tr.pl-down { --pl:239,68,68; }
 .pfv { position:fixed; inset:0; z-index:700; background:rgba(0,0,0,.93); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:16px; cursor:zoom-out; }
 .pfv img { max-width:100%; max-height:78vh; border-radius:8px; object-fit:contain; }
 .pfv .ovx { position:absolute; top:calc(14px + env(safe-area-inset-top,0px)); right:14px; }
+.pth { margin:20px 0 8px; font-family:var(--font-head); font-weight:400; text-transform:uppercase; letter-spacing:.6px; }
 /* ---------- season wrapped ---------- */
 .wr { position:fixed; inset:0; z-index:400; display:flex; flex-direction:column; font-family:var(--font-body); user-select:none; -webkit-user-select:none; animation:fadeIn .25s ease both; }
 .wr .wbars { display:flex; gap:4px; padding:calc(14px + env(safe-area-inset-top,0px)) 14px 0; }
@@ -4182,7 +4183,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     setNav(navHtml);
     const pages = { Matches: pageMatchesHall, "Clean Sheets": pageCleanHall, "Hat-tricks": pageHatHall, Rivalries: pageRivalries, Compare: pageCompare, "Golden Glove": pageGlove, "Player of Season": pagePots, Overall: pageOverall, "Goals For": pageGoalsFor, "Goals Against": pageGoalsAgainst, Unbeaten: pageUnbeaten, "All-time Boot": pageAllBoot, "All-time Glove": pageAllGlove, "Trophy Room": pageTrophyRoom, Cabinets: pageCabinets, Home: pageHome, Awards: pageAwards, Transfers: pageTransfers, News: pageNews, Race: pageRace, Standings: pageStandings, Fixtures: pageFixtures, Playoffs: pagePlayoffs, Squads: pageSquads, Records: pageRecords, "Golden Boot": pageBoot, "Player Stats": pageStats, "Player Cards": pageCards, Wrapped: pageWrapped, "Hall of Fame": pageHall, Rules: pageRules, Admin: pageAdmin, Team: pageTeam };
     const app = document.getElementById("app");
-    app.innerHTML = loaded ? pageHead() + (currentTab === "Standings" ? heroLeader() : "") + pages[currentTab]() : skeleton();
+    app.innerHTML = loaded ? pageHead() + (currentTab === "Standings" ? heroLeader() : "") + tabPodiumHtml() + pages[currentTab]() : skeleton();
 
     // play the entrance animation only when the tab or round changes
     const key = currentTab + (currentTab === "Fixtures" ? currentRound : "");
@@ -4907,7 +4908,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
     const logos = await loadLogos();
     const leagueImg = await new Promise(function (res) { const im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { res(null); }; im.src = LEAGUE_LOGO; });
     const W = 1080, PAD = 48, HDR = 250, FOOT = 130, GAP = 12;
-    const HT = { match: 112, table: 76, thead: 46, stat: 92, head: 78, award: 116, line: 58, kv: 84, rule: 120 };
+    const HT = { match: 112, table: 76, thead: 46, stat: 92, head: 78, award: 116, line: 58, kv: 84, rule: 120, podium: 380 };
     const meas = document.createElement("canvas").getContext("2d");
     meas.font = "600 24px " + BODYF;
     spec.rows.forEach(function (r) { if (r.t === "rule" && !r.lines) { r.lines = dpWrap(meas, r.text, W - 2 * PAD - 68, 6); r.h = 72 + r.lines.length * 34; } });
@@ -4935,6 +4936,19 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
         ctx.fillStyle = CARDC.line; ctx.fillRect(x0, y + h - 8, w0, 3);
       } else if (r.t === "line") {
         ctx.fillStyle = CARDC.muted; ctx.textAlign = "center"; cardFont(ctx, r.text, w0, 22, "600", BODYF, 14); ctx.fillText(r.text, W / 2, mid);
+      } else if (r.t === "podium") {
+        const colW = (w0 - 36) / 3, base = y + h - 14, specs = [[1, 140, "#d6dce8", "#8d98aa", "2ND"], [0, 185, "#ffd75e", "#d99a00", "1ST"], [2, 112, "#e0a56d", "#9b5f31", "3RD"]];
+        specs.forEach(function (sp, k) {
+          const it = r.items[sp[0]], cx = x0 + k * (colW + 18) + colW / 2, top = base - sp[1];
+          const g = ctx.createLinearGradient(0, top, 0, base); g.addColorStop(0, sp[2]); g.addColorStop(1, sp[3]);
+          ctx.save(); if (sp[0] === 0) { ctx.shadowColor = "rgba(255,200,40,.6)"; ctx.shadowBlur = 28; }
+          ctx.fillStyle = g; cardRR(ctx, cx - colW / 2, top, colW, sp[1], 12); ctx.fill(); ctx.restore();
+          ctx.textAlign = "center"; ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.font = "400 64px " + HEADF; ctx.fillText(String(it.value), cx, top + 46);
+          ctx.font = "700 20px " + BODYF; ctx.fillText(sp[4], cx, top + sp[1] - 16);
+          ctx.fillStyle = "#fff"; cardFont(ctx, it.name, colW - 10, 28, "700", BODYF, 16); ctx.fillText(it.name, cx, top - 52);
+          ctx.fillStyle = CARDC.muted; cardFont(ctx, it.sub, colW - 10, 19, "600", BODYF, 12); ctx.fillText(it.sub, cx, top - 22);
+          cardBadge(ctx, logos, it.team, cx, top - 112, 34);
+        });
       } else if (r.t === "thead") {
         ctx.fillStyle = CARDC.muted; ctx.font = "700 18px " + BODYF; ctx.textAlign = "left"; ctx.fillText("TEAM", x0 + 130, mid);
         ctx.textAlign = "right"; ctx.fillText("P", W - PAD - 330, mid); ctx.fillText("GD", W - PAD - 215, mid); ctx.fillText("PTS", W - PAD - 40, mid);
@@ -5712,6 +5726,108 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
   }
 
   // =====================================================================
+  //  PODIUMS (top three) FOR BOOT, GLOVE, HALL OF FAME AND MORE
+  // =====================================================================
+  function podiumItem(name, sub, badge, click) { return { name: name, sub: sub, badge: badge, click: click || "" }; }
+  function podiumHtml(items, title) {
+    if (!items || items.length < 3) { return ""; }
+    const order = [1, 0, 2], cls = ["p2", "p1", "p3"];
+    return "<h3 class='pth'>" + title + "</h3><div class='fx-podium' aria-label='" + esc(title) + "'>" + order.map(function (idx, k) {
+      const it = items[idx];
+      return "<div class='fxp-col " + cls[k] + "'><div class='fxp-team'" + (it.click ? " onclick=\"" + it.click + "\"" : "") + ">" + (idx === 0 ? "<i class='fxp-crown'>👑</i>" : "") +
+        "<span class='badge'>" + esc(it.badge) + "</span><b>" + esc(it.name) + "</b><small>" + esc(it.sub) + "</small></div><div class='fxp-block'><span>" + (idx + 1) + "</span></div></div>";
+    }).join("") + "</div>";
+  }
+
+  function hallHatLeaders() {
+    const by = {};
+    hatTrickList(Object.keys(SEASONS).map(Number)).forEach(function (h) {
+      const o = by[h.player] || (by[h.player] = { player: h.player, team: h.team, n: 0 });
+      o.n++; o.team = h.team;
+    });
+    return Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return b.n - a.n || a.player.localeCompare(b.player); });
+  }
+
+  function hallPodium() {
+    const L = hallData().list;
+    function teamsPod(list, sub, title) { return podiumHtml(list.slice(0, 3).map(function (a) { return podiumItem(a.name, sub(a), initials(a.name)); }), title); }
+    function sorted(f) { return L.slice().sort(f); }
+    switch (currentTab) {
+      case "Overall": return teamsPod(sorted(function (x, y) { return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf; }), function (a) { return a.pts + " pts · " + a.p + " played"; }, "All-time podium");
+      case "Matches": return teamsPod(sorted(function (a, b) { return b.p - a.p || a.name.localeCompare(b.name); }), function (a) { return a.p + " matches"; }, "Most matches played");
+      case "Goals For": return teamsPod(sorted(function (x, y) { return y.gf - x.gf; }), function (a) { return a.gf + " goals"; }, "Top attacks of all time");
+      case "Goals Against": return teamsPod(sorted(function (x, y) { return x.ga - y.ga; }), function (a) { return a.ga + " conceded"; }, "Best defences of all time");
+      case "Unbeaten": return teamsPod(sorted(function (x, y) { return y.best - x.best || y.cur - x.cur; }), function (a) { return a.best + " unbeaten"; }, "Longest unbeaten runs");
+      case "Clean Sheets": return teamsPod(sorted(function (a, b) { return b.cs - a.cs || a.ga - b.ga; }), function (a) { return a.cs + " clean sheets"; }, "Most clean sheets");
+      case "Cabinets": return teamsPod(sorted(function (x, y) { return y.tr.length - x.tr.length || x.name.localeCompare(y.name); }).filter(function (a) { return a.tr.length; }), function (a) { return a.tr.length + " awards"; }, "Biggest trophy cabinets");
+      case "Hat-tricks": return podiumHtml(hallHatLeaders().slice(0, 3).map(function (h) { return podiumItem(h.player, h.n + " hat-trick" + (h.n === 1 ? "" : "s") + " · " + h.team, initials(h.team)); }), "Hat-trick kings");
+      case "All-time Boot": return HALL_LEAGUES.map(function (G) {
+        return podiumHtml(hallBootLeague(G[0]).slice(0, 3).map(function (p) { return podiumItem(p.player, p.goals + " goals · " + p.team, initials(p.team)); }), G[2] + " " + G[1] + " top scorers");
+      }).join("");
+      case "All-time Glove": return HALL_LEAGUES.map(function (G) {
+        const gk = hallGloveLeague(G[0]), sv = gk.filter(function (g) { return g.saves > 0; }).sort(function (a, b) { return b.saves - a.saves || a.m - b.m; });
+        return podiumHtml(gk.filter(function (g) { return g.cs > 0; }).slice(0, 3).map(function (g) { return podiumItem(cleanPlayer(g.player), g.cs + " clean sheets · " + g.team, initials(g.team)); }), G[2] + " " + G[1] + " Golden Glove") +
+          podiumHtml(sv.slice(0, 3).map(function (g) { return podiumItem(cleanPlayer(g.player), g.saves + " saves · " + g.team, initials(g.team)); }), G[2] + " " + G[1] + " most saves");
+      }).join("");
+      default: return "";
+    }
+  }
+
+  function tabPodiumHtml() {
+    try {
+      if (!loaded) { return ""; }
+      if (hallMode) { return hallPodium(); }
+      switch (currentTab) {
+        case "Golden Boot":
+          return podiumHtml(bootTotals().slice(0, 3).map(function (p) { return podiumItem(p.player, p.goals + " goals · " + teams[p.team], initials(teams[p.team])); }), "Top scorers");
+        case "Golden Glove": {
+          const w = gkWinners(currentSeason);
+          return podiumHtml(w.all.filter(function (g) { return g.cs > 0; }).slice(0, 3).map(function (g) { return podiumItem(cleanPlayer(g.player), g.cs + " clean sheets · " + g.team, initials(g.team)); }), "Golden Glove podium") +
+            podiumHtml(w.bySaves.slice(0, 3).map(function (g) { return podiumItem(cleanPlayer(g.player), g.saves + " saves · " + g.team, initials(g.team)); }), "Most saves podium");
+        }
+        case "Player of Season":
+          return podiumHtml(seasonPlayers().slice(0, 3).map(function (c) { return podiumItem(c.player, "⚽ " + c.goals + " · 🧤 " + c.cs + " · ⭐ " + c.potw + " · " + c.team, initials(c.team)); }), "Player of the Season podium");
+        case "Player Cards":
+          return podiumHtml(playerCards().sort(function (a, b) { return b.ovr - a.ovr || b.goals - a.goals || a.name.localeCompare(b.name); }).slice(0, 3).map(function (x) { return podiumItem(x.name, "Rating " + x.ovr + " · " + teams[x.team], initials(teams[x.team]), "openTeam('" + x.team + "')"); }), "Top rated players");
+        case "Playoffs": {
+          const D = ceremonyData();
+          if (D.preview) { return ""; }
+          return podiumHtml([D.first, D.second, D.third].map(function (c, i) { return podiumItem(teams[c], ["Champions", "Runners-up", "Third place"][i], initials(teams[c]), "openTeam('" + c + "')"); }), "Final podium");
+        }
+        case "Transfers": {
+          if (!transfersOn()) { return ""; }
+          const act = {};
+          seasonTransfers().forEach(function (t) { if (teams[t.to_team]) { act[t.to_team] = act[t.to_team] || { code: t.to_team, i: 0, o: 0 }; act[t.to_team].i++; } if (teams[t.from_team]) { act[t.from_team] = act[t.from_team] || { code: t.from_team, i: 0, o: 0 }; act[t.from_team].o++; } });
+          return podiumHtml(Object.keys(act).map(function (k) { return act[k]; }).sort(function (a, b) { return (b.i + b.o) - (a.i + a.o) || b.i - a.i; }).slice(0, 3).map(function (a) { return podiumItem(teams[a.code], a.i + " in · " + a.o + " out", initials(teams[a.code]), "openTeam('" + a.code + "')"); }), "Busiest clubs");
+        }
+        case "Standings": {
+          if (!isGroups() || !getPlayedMatches().length) { return ""; }
+          const gt = groupTables(buildStandings());
+          return groupNames().map(function (g) { return podiumHtml(gt[g].slice(0, 3).map(function (r) { return podiumItem(r.name, r.points + " pts · GD " + (r.gf - r.ga > 0 ? "+" : "") + (r.gf - r.ga), initials(r.name), "openTeam('" + r.code + "')"); }), "Group " + g + " podium"); }).join("");
+        }
+        default: return "";
+      }
+    } catch (e) { return ""; }
+  }
+
+  // share-card version: the first three rows of a ranking become a podium
+  const PODIUM_KINDS = ["boot", "glove", "cards", "pots", "hall"];
+  function cs_podiumize(rows) {
+    const out = []; let i = 0;
+    while (i < rows.length) {
+      if (rows[i].t !== "stat") { out.push(rows[i]); i++; continue; }
+      let j = i; while (j < rows.length && rows[j].t === "stat") { j++; }
+      const run = rows.slice(i, j);
+      if (run.length >= 3) {
+        out.push({ t: "podium", items: run.slice(0, 3).map(function (r) { return { name: r.name, sub: r.sub, team: r.team, value: r.value }; }) });
+        run.slice(3).forEach(function (r) { out.push(r); });
+      } else { run.forEach(function (r) { out.push(r); }); }
+      i = j;
+    }
+    return out;
+  }
+
+  // =====================================================================
   //  SHARE CARDS FOR EVERY SECTION (Masters League, Mini League, Hall of Fame)
   // =====================================================================
   const SHARE_OWN = { Standings: 1, Fixtures: 1, Awards: 1, "Player Stats": 1, "Golden Glove": 1, "Golden Boot": 1 };   // these pages already have their own share buttons
@@ -5903,7 +6019,7 @@ function toggleFull(b) { b.nextElementSibling.querySelector("table").classList.t
 
   function cardSpec(kind) {
     const extra = extraCardSpec(kind);
-    if (extra !== undefined) { return extra; }
+    if (extra !== undefined) { if (extra && PODIUM_KINDS.indexOf(kind) !== -1) { extra.rows = cs_podiumize(extra.rows); } return extra; }
     const nm = fullName(currentSeason), q = qualifiers();
     if (kind === "round") {
       let rows, title, kicker, file;
